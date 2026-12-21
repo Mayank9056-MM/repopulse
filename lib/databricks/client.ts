@@ -388,6 +388,7 @@ const runStateSchema = z.object({
 
 const runSchema = z.object({
   run_id: z.number(),
+  job_id: z.number(),
   state: runStateSchema,
   start_time: z.number().optional(),
   end_time: z.number().optional(),
@@ -473,6 +474,11 @@ export async function getRun(runId: string): Promise<JobRun> {
     await request(`/api/2.2/jobs/runs/get?${new URLSearchParams({ run_id: runId })}`),
     "run",
   );
+
+  // run ids arrive from the browser; never expose runs of other jobs in the workspace
+  if (data.job_id !== getEnv().DATABRICKS_JOB_ID) {
+    throw new DatabricksError("input", "Run does not belong to the sync job");
+  }
 
   return {
     runId: String(data.run_id),
