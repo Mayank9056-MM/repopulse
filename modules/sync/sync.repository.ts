@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { OBSERVATION_WINDOW_DAYS } from "@/lib/constants";
-import { getRun, startJob, type JobRun } from "@/lib/databricks/client";
+import { getRun, getRunOutput, startJob, type JobRun } from "@/lib/databricks/client";
 import type { RepoRef } from "@/modules/repo/repo.validation";
 
 const IDEMPOTENCY_BUCKET_MS = 10 * 60 * 1000;
@@ -24,6 +24,25 @@ export async function startSyncRun(repo: RepoRef): Promise<{ runId: string }> {
   );
 }
 
-export async function getSyncRun(runId: string): Promise<JobRun> {
-  return getRun(runId);
+export type SyncRunSnapshot = {
+  run: JobRun;
+  /** Raw notebook error of the failed task. Server-side only: classify it, never send it. */
+  failureReason: string | null;
+};
+
+/** Current state of a run; for a failed run, also the failed task's error text. */
+export async function getSyncRun(runId: string): Promise<SyncRunSnapshot> {
+  const run = await getRun(runId);
+  if (run.status !== "failed") return { run, failureReason: null };
+
+  const failedTask = run.tasks.find((task) => task.status === "failed");
+  if (!failedTask) return { run, failureReason: null };
+
+  try {
+    const output = await getRunOutput(failedTask.runId);
+    return { run, failureReason: output.error };
+  } catch {
+    // the run status is still useful without the reason
+    return { run, failureReason: null };
+  }
 }

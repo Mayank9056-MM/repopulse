@@ -360,7 +360,11 @@ export async function query<S extends z.ZodType>(
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 export type JobRunTask = {
+  /** The task's own run id. Use it (not the job run id) to fetch task output. */
+  runId: string;
   key: string;
+  /** 0 for the first try; higher when the task was retried. */
+  attempt: number;
   status: RunStatus;
   startedAt: string | null;
   endedAt: string | null;
@@ -396,7 +400,9 @@ const runSchema = z.object({
   tasks: z
     .array(
       z.object({
+        run_id: z.number(),
         task_key: z.string(),
+        attempt_number: z.number().optional(),
         state: runStateSchema,
         start_time: z.number().optional(),
         end_time: z.number().optional(),
@@ -489,11 +495,67 @@ export async function getRun(runId: string): Promise<JobRun> {
     startedAt: toIso(data.start_time),
     endedAt: toIso(data.end_time),
     runPageUrl: data.run_page_url ?? null,
-    tasks: (data.tasks ?? []).map((task) => ({
-      key: task.task_key,
-      status: normalizeStatus(task.state.life_cycle_state, task.state.result_state),
-      startedAt: toIso(task.start_time),
-      endedAt: toIso(task.end_time),
-    })),
+    tasks: latestAttempts(
+      (data.tasks ?? []).map((task) => ({
+        runId: String(task.run_id),
+        key: task.task_key,
+        attempt: task.attempt_number ?? 0,
+        status: normalizeStatus(task.state.life_cycle_state, task.state.result_state),
+        startedAt: toIso(task.start_time),
+        endedAt: toIso(task.end_time),
+      })),
+    ),
+  };
+}
+
+/**
+ * A retried task appears once per attempt with the same task_key. Keep the latest
+ * attempt only, so the UI shows one entry per stage and its current state.
+ */
+function latestAttempts(tasks: JobRunTask[]): JobRunTask[] {
+  const byKey = new Map<string, JobRunTask>();
+  for (const task of tasks) {
+    const current = byKey.get(task.key);
+    if (!current || task.attempt > current.attempt) byKey.set(task.key, task);
+  }
+  return [...byKey.values()];
+}
+
+export type RunOutput = {
+  /** First line of the notebook exception, e.g. "Exception: REPO_NOT_FOUND: ...". Capped at 500 chars. */
+  error: string | null;
+  /** Value passed to dbutils.notebook.exit(), if any. */
+  result: string | null;
+};
+
+const outputSchema = z.object({
+  metadata: z.object({ job_id: z.number() }),
+  error: z.string().optional(),
+  notebook_output: z.object({ result: z.string().optional() }).optional(),
+});
+
+/**
+ * Output of ONE task run (pass JobRunTask.runId, not the job run id). The failure
+ * reason of a notebook lives here; runs/get only says "Workload failed". The
+ * traceback (error_trace) is deliberately ignored: it holds internals and ANSI codes.
+ */
+export async function getRunOutput(taskRunId: string): Promise<RunOutput> {
+  if (!RUN_ID.test(taskRunId)) {
+    throw new DatabricksError("input", "taskRunId must be numeric");
+  }
+
+  const data = parseResponse(
+    outputSchema,
+    await request(`/api/2.2/jobs/runs/get-output?${new URLSearchParams({ run_id: taskRunId })}`),
+    "run output",
+  );
+
+  if (data.metadata.job_id !== getEnv().DATABRICKS_JOB_ID) {
+    throw new DatabricksError("input", "Run does not belong to the sync job");
+  }
+
+  return {
+    error: data.error ? data.error.slice(0, 500) : null,
+    result: data.notebook_output?.result ?? null,
   };
 }
