@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS workspace.repopulse.gold_repo_summary (
   active_days          BIGINT,
   authors_in_window    BIGINT,
   last_commit_at       TIMESTAMP,
-  activity_data_status STRING    COMMENT 'ok | partial (page cap hit) | insufficient (too few observed days)',
-  last_ingested_at     TIMESTAMP
+  activity_data_status      STRING    COMMENT 'ok | partial (page cap hit) | insufficient (too few observed days)',
+  health_score              INT       COMMENT '0-100 deterministic score; NULL when archived or observed_days < 14',
+  health_verdict            STRING    COMMENT 'Active | Healthy | Slowing | Dormant | Inactive | Archived; NULL when insufficient',
+  health_recency_score      INT       COMMENT '0-30 points; NULL when score is suppressed',
+  health_consistency_score  INT       COMMENT '0-30 points; NULL when score is suppressed',
+  health_volume_score       INT       COMMENT '0-25 points; NULL when score is suppressed',
+  health_contributors_score INT       COMMENT '0-15 points; NULL when score is suppressed',
+  health_score_version      STRING    COMMENT 'Formula version, e.g. v1',
+  last_ingested_at          TIMESTAMP
 );

@@ -11,6 +11,7 @@
 # COMMAND ----------
 
 # [pure]
+import math
 import re
 from datetime import timedelta
 
@@ -19,6 +20,7 @@ from pyspark.sql import functions as F
 CATALOG = "workspace"
 SCHEMA = "repopulse"
 MIN_OBSERVED_DAYS = 14  # below this the summary says `insufficient`
+HEALTH_SCORE_VERSION = "v1"
 REPO_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?/[a-z0-9._-]{1,100}$")
 
 GOLD_DAILY_SPEC = [("repo", "string"), ("day", "date"), ("commits", "bigint"), ("authors", "bigint"), ("merge_commits", "bigint")]
@@ -29,7 +31,12 @@ GOLD_SUMMARY_SPEC = [
     ("repo_created_at", "timestamp"), ("window_days", "int"), ("window_start", "timestamp"),
     ("window_end", "timestamp"), ("observed_start", "date"), ("observed_days", "int"),
     ("commits_in_window", "bigint"), ("active_days", "bigint"), ("authors_in_window", "bigint"),
-    ("last_commit_at", "timestamp"), ("activity_data_status", "string"), ("last_ingested_at", "timestamp"),
+    ("last_commit_at", "timestamp"), ("activity_data_status", "string"),
+    ("health_score", "int"), ("health_verdict", "string"),
+    ("health_recency_score", "int"), ("health_consistency_score", "int"),
+    ("health_volume_score", "int"), ("health_contributors_score", "int"),
+    ("health_score_version", "string"),
+    ("last_ingested_at", "timestamp"),
 ]
 SPECS = {"gold_daily_activity": GOLD_DAILY_SPEC, "gold_repo_summary": GOLD_SUMMARY_SPEC}
 
@@ -64,18 +71,18 @@ def date_range(start, end):
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
-def plan_observation(window_start, window_end, repo_created_at, truncated, oldest_authored_at, min_observed_days=MIN_OBSERVED_DAYS):
+def plan_observation(window_start, window_end, repo_created_at, truncated, oldest_committed_at, min_observed_days=MIN_OBSERVED_DAYS):
     """Which days can we trust, and is there enough of them?
 
     * a repo younger than the window has no data before it existed (not "zero activity")
-    * if the page cap cut the history, everything older than the oldest fetched commit's day is unknown
-      (that day itself is partial, so it is excluded too)
+    * GitHub /commits?since= paginates by committer.date, so when the page cap cuts history,
+      advance observed_start past the oldest fetched committed_at day (that day itself is partial)
     """
     start = window_start.date()
     if repo_created_at is not None:
         start = max(start, repo_created_at.date())
-    if truncated and oldest_authored_at is not None:
-        start = max(start, oldest_authored_at.date() + timedelta(days=1))
+    if truncated and oldest_committed_at is not None:
+        start = max(start, oldest_committed_at.date() + timedelta(days=1))
     end = window_end.date()
     observed_days = max((end - start).days + 1, 0)
     if observed_days < min_observed_days:
@@ -85,6 +92,81 @@ def plan_observation(window_start, window_end, repo_created_at, truncated, oldes
     else:
         status = "ok"
     return start, observed_days, status
+
+
+def compute_health_score(
+    window_end,
+    observed_days,
+    status,
+    archived,
+    commits_in_window,
+    active_days,
+    authors_in_window,
+    last_commit_at,
+    min_observed_days=MIN_OBSERVED_DAYS,
+):
+    """Deterministic Health Score v1 (0-100) using verified commit metrics only.
+
+    Weights: recency 30, active-day consistency 30, commit volume 25, contributors 15.
+    Archived repositories are classified separately with a NULL score.
+    Repositories with fewer than min_observed_days (14) valid UTC days get NULL score & verdict.
+    """
+    empty = {
+        "health_score": None,
+        "health_verdict": None,
+        "health_recency_score": None,
+        "health_consistency_score": None,
+        "health_volume_score": None,
+        "health_contributors_score": None,
+        "health_score_version": HEALTH_SCORE_VERSION,
+    }
+    if bool(archived):
+        empty["health_verdict"] = "Archived"
+        return empty
+    if observed_days < min_observed_days or status == "insufficient":
+        return empty
+
+    commits = max(int(commits_in_window or 0), 0)
+    active = max(int(active_days or 0), 0)
+    authors = max(int(authors_in_window or 0), 0)
+
+    if last_commit_at is None:
+        recency = 0
+    else:
+        days_since = max((window_end.date() - last_commit_at.date()).days, 0)
+        if days_since > 90:
+            recency = 0
+        elif days_since <= 7:
+            recency = 30
+        else:
+            recency = round(30 * (90 - days_since) / 83)
+
+    consistency = min(30, round(30 * (min(active, observed_days) / observed_days) / 0.50))
+    commits_per_30d = commits * 30.0 / observed_days
+    volume = min(25, round(25 * math.log1p(commits_per_30d) / math.log1p(100)))
+    contributors = min(15, round(15 * math.log1p(authors) / math.log1p(10)))
+    score = min(100, recency + consistency + volume + contributors)
+
+    if score == 0:
+        verdict = "Inactive"
+    elif score >= 80:
+        verdict = "Active"
+    elif score >= 60:
+        verdict = "Healthy"
+    elif score >= 35:
+        verdict = "Slowing"
+    else:
+        verdict = "Dormant"
+
+    return {
+        "health_score": int(score),
+        "health_verdict": verdict,
+        "health_recency_score": int(recency),
+        "health_consistency_score": int(consistency),
+        "health_volume_score": int(volume),
+        "health_contributors_score": int(contributors),
+        "health_score_version": HEALTH_SCORE_VERSION,
+    }
 
 
 def _in_range(commits_df, observed_start, window_end_date):
@@ -114,6 +196,16 @@ def build_gold_summary(spark, repo, repo_row, commits_df, run, observed_start, o
         F.countDistinct("author_key").alias("authors"),
         F.max("authored_at").alias("last_commit_at"),
     ).collect()[0]
+    health = compute_health_score(
+        window_end=run["window_end"],
+        observed_days=observed_days,
+        status=status,
+        archived=repo_row["archived"],
+        commits_in_window=agg["commits"],
+        active_days=agg["active_days"],
+        authors_in_window=agg["authors"],
+        last_commit_at=agg["last_commit_at"],
+    )
     row = {
         "repo": repo,
         "full_name": repo_row["full_name"],
@@ -137,6 +229,7 @@ def build_gold_summary(spark, repo, repo_row, commits_df, run, observed_start, o
         "authors_in_window": agg["authors"],
         "last_commit_at": agg["last_commit_at"],
         "activity_data_status": status,
+        **health,
         "last_ingested_at": run["finished_at"],
     }
     return spark.createDataFrame([tuple(row[name] for name, _ in GOLD_SUMMARY_SPEC)], ddl(GOLD_SUMMARY_SPEC))
@@ -175,7 +268,9 @@ if not repo_rows:
 repo_row = repo_rows[0].asDict()
 
 commits_df = spark.table(table("silver_commits")).where(F.col("repo") == repo)
-oldest = commits_df.agg(F.min("authored_at")).collect()[0][0]
+# Fall back to authored_at only if committed_at is unexpectedly null across all fetched commits.
+oldest_row = commits_df.agg(F.min("committed_at"), F.min("authored_at")).collect()[0]
+oldest = oldest_row[0] if oldest_row[0] is not None else oldest_row[1]
 
 observed_start, observed_days, status = plan_observation(
     run["window_start"], run["window_end"], repo_row["repo_created_at"], run["truncated"], oldest
