@@ -6,6 +6,7 @@ import { StatCard } from "@/components/shared/stat-card";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AddRepoForm } from "@/modules/repo/components/add-repo-form";
+import { HealthScoreCard } from "@/modules/repo/components/health-score-card";
 import { getRepoOverview } from "@/modules/repo/repo.queries";
 import { parseRepoParams } from "@/modules/repo/repo.validation";
 import { SyncProgress } from "@/modules/sync/components/sync-progress";
@@ -45,6 +46,7 @@ async function Overview({ params, searchParams }: Props) {
       {data && (
         <>
           {data.description && <p className="text-sm text-muted-foreground">{data.description}</p>}
+          <HealthScoreCard health={data.health} observation={data.observation} status={data.activity.status} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <StatCard label="Stars" value={formatNumber(data.stars)} />
             <StatCard label="Forks" value={formatNumber(data.forks)} />
