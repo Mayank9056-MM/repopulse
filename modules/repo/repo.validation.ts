@@ -103,3 +103,15 @@ export function parseRepoInput(raw: string): ParseRepoResult {
 export function parseRepoParams(owner: string, name: string): ParseRepoResult {
   return buildRef(owner, name);
 }
+
+/**
+ * For server code that receives an already-canonical key ("owner/name", lowercase).
+ * Throws on anything else, so a bad key can never reach SQL, a cache tag or a job parameter.
+ */
+export function assertRepoKey(raw: string): string {
+  const parsed = parseRepoInput(raw);
+  if (!parsed.ok || parsed.repo.key !== raw) {
+    throw new Error("Invalid repository key");
+  }
+  return parsed.repo.key;
+}
