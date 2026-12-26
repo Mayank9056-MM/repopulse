@@ -379,15 +379,24 @@ export type JobRun = {
   startedAt: string | null;
   endedAt: string | null;
   runPageUrl: string | null;
+  /** Job parameters resolved from `job_parameters` (using `value`, else `default`). */
+  parameters: Record<string, string>;
   tasks: JobRunTask[];
 };
 
 const RUN_ID = /^\d{1,18}$/;
+const UNSAFE_PARAM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const runStateSchema = z.object({
   life_cycle_state: z.string(),
   result_state: z.string().optional(),
   state_message: z.string().optional(),
+});
+
+const runParameterSchema = z.object({
+  name: z.string(),
+  value: z.string().optional(),
+  default: z.string().optional(),
 });
 
 const runSchema = z.object({
@@ -397,6 +406,7 @@ const runSchema = z.object({
   start_time: z.number().optional(),
   end_time: z.number().optional(),
   run_page_url: z.string().optional(),
+  job_parameters: z.array(runParameterSchema).optional(),
   tasks: z
     .array(
       z.object({
@@ -486,6 +496,13 @@ export async function getRun(runId: string): Promise<JobRun> {
     throw new DatabricksError("input", "Run does not belong to the sync job");
   }
 
+  const parameters: Record<string, string> = {};
+  for (const param of data.job_parameters ?? []) {
+    if (UNSAFE_PARAM_KEYS.has(param.name)) continue;
+    const value = param.value ?? param.default;
+    if (value !== undefined) parameters[param.name] = value;
+  }
+
   return {
     runId: String(data.run_id),
     status: normalizeStatus(data.state.life_cycle_state, data.state.result_state),
@@ -495,6 +512,7 @@ export async function getRun(runId: string): Promise<JobRun> {
     startedAt: toIso(data.start_time),
     endedAt: toIso(data.end_time),
     runPageUrl: data.run_page_url ?? null,
+    parameters,
     tasks: latestAttempts(
       (data.tasks ?? []).map((task) => ({
         runId: String(task.run_id),
