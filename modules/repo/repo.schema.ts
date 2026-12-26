@@ -16,6 +16,8 @@ export const addRepoInputSchema = z.object({
       const result = parseRepoInput(value);
       if (!result.ok) ctx.addIssue({ code: "custom", message: result.message });
     }),
+  /** Per-attempt UUID so retries after failure launch a new run while duplicate submits stay idempotent. */
+  requestId: z.uuid().optional(),
 });
 
 export type AddRepoInput = z.infer<typeof addRepoInputSchema>;
@@ -34,6 +36,16 @@ export type AddRepoResult = {
 
 export const dataStatusSchema = z.enum(["ok", "partial", "insufficient"]);
 export type DataStatus = z.infer<typeof dataStatusSchema>;
+
+export const healthVerdictSchema = z.enum([
+  "Active",
+  "Healthy",
+  "Slowing",
+  "Dormant",
+  "Inactive",
+  "Archived",
+]);
+export type HealthVerdict = z.infer<typeof healthVerdictSchema>;
 
 /** One row of gold_repo_summary as `query()` returns it (BIGINT/INT -> number, DATE/TIMESTAMP -> string). */
 export const repoSummaryRowSchema = z.object({
@@ -59,6 +71,13 @@ export const repoSummaryRowSchema = z.object({
   authors_in_window: z.number(),
   last_commit_at: z.string().nullable(),
   activity_data_status: dataStatusSchema,
+  health_score: z.number().int().min(0).max(100).nullable(),
+  health_verdict: healthVerdictSchema.nullable(),
+  health_recency_score: z.number().int().min(0).max(30).nullable(),
+  health_consistency_score: z.number().int().min(0).max(30).nullable(),
+  health_volume_score: z.number().int().min(0).max(25).nullable(),
+  health_contributors_score: z.number().int().min(0).max(15).nullable(),
+  health_score_version: z.string().nullable(),
   last_ingested_at: z.string(),
 });
 export type RepoSummaryRow = z.infer<typeof repoSummaryRowSchema>;
@@ -73,6 +92,21 @@ export const observationSchema = z.object({
   observedDays: z.number(),
 });
 export type ObservationDto = z.infer<typeof observationSchema>;
+
+export const healthFactorsSchema = z.object({
+  recency: z.number().int().min(0).max(30),
+  consistency: z.number().int().min(0).max(30),
+  volume: z.number().int().min(0).max(25),
+  contributors: z.number().int().min(0).max(15),
+});
+
+export const healthSchema = z.object({
+  version: z.string().nullable(),
+  score: z.number().int().min(0).max(100).nullable(),
+  verdict: healthVerdictSchema.nullable(),
+  factors: healthFactorsSchema.nullable(),
+});
+export type HealthDto = z.infer<typeof healthSchema>;
 
 export const repoSummarySchema = z.object({
   /** Canonical lowercase "owner/name". */
@@ -99,6 +133,8 @@ export const repoSummarySchema = z.object({
     authorsInWindow: z.number(),
     lastCommitAt: z.string().nullable(),
   }),
+  /** Computed entirely in PySpark Gold; never recalculated in TypeScript. */
+  health: healthSchema,
   /** Data freshness: when the pipeline last finished for this repo. */
   lastIngestedAt: z.string(),
 });

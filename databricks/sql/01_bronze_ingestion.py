@@ -113,11 +113,14 @@ class GitHubClient:
             return resp
 
 
-def fetch_commits(client, repo, since_iso, max_pages=MAX_PAGES):
+def fetch_commits(client, repo, since_iso, until_iso=None, max_pages=MAX_PAGES):
     """Newest first. Returns (commits, pages_fetched, truncated)."""
     commits, pages = [], 0
     for page in range(1, max_pages + 1):
-        resp = client.get(f"/repos/{repo}/commits", {"since": since_iso, "per_page": PER_PAGE, "page": page})
+        params = {"since": since_iso, "per_page": PER_PAGE, "page": page}
+        if until_iso is not None:
+            params["until"] = until_iso
+        resp = client.get(f"/repos/{repo}/commits", params)
         pages += 1
         if resp.status_code == 409:
             return [], pages, False
@@ -145,12 +148,13 @@ except Exception as exc:
 started_at = datetime.now(timezone.utc)
 window_start, window_end = compute_window(started_at, window_days)
 since_iso = window_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+until_iso = window_end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 client = GitHubClient(token)
 repo_json = client.get(f"/repos/{repo}").json()  # raises REPO_NOT_FOUND before any write happens
-commits, pages, truncated = fetch_commits(client, repo, since_iso)
+commits, pages, truncated = fetch_commits(client, repo, since_iso, until_iso)
 fetched_at = datetime.now(timezone.utc)
-print(f"commits={len(commits)} pages={pages} truncated={truncated} since={since_iso}")
+print(f"commits={len(commits)} pages={pages} truncated={truncated} since={since_iso} until={until_iso}")
 
 # COMMAND ----------
 

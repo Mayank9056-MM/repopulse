@@ -69,15 +69,17 @@ def parse_repo(raw_repo):
 
 def build_silver_commits(bronze_df):
     parsed = bronze_df.select("repo", "ingestion_id", "ingested_at", F.from_json("raw_json", COMMIT_JSON_SCHEMA).alias("c"))
-    author_name = F.trim(F.col("c.commit.author.name"))
+    # Empty strings must become NULL so concat("name:", NULL) stays NULL and coalesce falls through to "unknown".
+    author_login = F.nullif(F.trim(F.col("c.author.login")), F.lit(""))
+    author_name = F.nullif(F.trim(F.col("c.commit.author.name")), F.lit(""))
     title = F.substring(F.split(F.col("c.commit.message"), r"\r?\n").getItem(0), 1, 200)
     return (
         parsed.where(F.col("c.sha").isNotNull())
         .select(
             "repo",
             F.col("c.sha").alias("sha"),
-            F.coalesce(F.col("c.author.login"), F.concat(F.lit("name:"), F.lower(author_name)), F.lit("unknown")).alias("author_key"),
-            F.col("c.author.login").alias("author_login"),
+            F.coalesce(author_login, F.concat(F.lit("name:"), F.lower(author_name)), F.lit("unknown")).alias("author_key"),
+            author_login.alias("author_login"),
             author_name.alias("author_name"),
             F.to_timestamp("c.commit.author.date").alias("authored_at"),
             F.to_timestamp("c.commit.committer.date").alias("committed_at"),

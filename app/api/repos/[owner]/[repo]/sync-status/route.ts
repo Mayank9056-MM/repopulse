@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { invalidateRepoCaches } from "@/lib/cache-tags";
 import { DatabricksError } from "@/lib/databricks/client";
-import { parseRepoParams } from "@/modules/repo/repo.validation";
+import { parseRepoInput, parseRepoParams } from "@/modules/repo/repo.validation";
 import { mapRunToDto } from "@/modules/sync/sync.mapper";
 import { getSyncRun } from "@/modules/sync/sync.repository";
 
@@ -23,6 +23,10 @@ export async function GET(
 
   try {
     const { run, failureReason } = await getSyncRun(runId);
+    const runRepo = run.parameters.repo !== undefined ? parseRepoInput(run.parameters.repo) : null;
+    if (!runRepo?.ok || runRepo.repo.key !== parsed.repo.key) {
+      return NextResponse.json({ error: "Unknown run" }, { status: 404, headers: NO_STORE });
+    }
     const dto = mapRunToDto(run, failureReason);
     if (dto.status === "succeeded") invalidateRepoCaches(parsed.repo.key);
     return NextResponse.json(dto, { headers: NO_STORE });

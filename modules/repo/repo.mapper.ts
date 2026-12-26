@@ -36,6 +36,24 @@ export function mapRepoSummary(row: RepoSummaryRow): RepoSummaryDto {
       authorsInWindow: row.authors_in_window,
       lastCommitAt: row.last_commit_at ? toIsoString(row.last_commit_at) : null,
     },
+    health: {
+      version: row.health_score_version,
+      score: row.health_score,
+      verdict: row.health_verdict,
+      factors:
+        row.health_score !== null &&
+        row.health_recency_score !== null &&
+        row.health_consistency_score !== null &&
+        row.health_volume_score !== null &&
+        row.health_contributors_score !== null
+          ? {
+              recency: row.health_recency_score,
+              consistency: row.health_consistency_score,
+              volume: row.health_volume_score,
+              contributors: row.health_contributors_score,
+            }
+          : null,
+    },
     lastIngestedAt: toIsoString(row.last_ingested_at),
   };
 }
