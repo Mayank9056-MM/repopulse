@@ -24,7 +24,7 @@ export async function addRepoAction(input: unknown): Promise<ActionResult<AddRep
   if (!repo.ok) return fail("INVALID_INPUT", repo.message, { input: [repo.message] });
 
   try {
-    const { runId } = await startSyncRun(repo.repo);
+    const { runId } = await startSyncRun(repo.repo, parsed.data.requestId);
     return ok({ repo: repo.repo.key, runId });
   } catch (error) {
     const { code, message } = toSyncStartError(error);

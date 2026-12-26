@@ -16,6 +16,8 @@ export const addRepoInputSchema = z.object({
       const result = parseRepoInput(value);
       if (!result.ok) ctx.addIssue({ code: "custom", message: result.message });
     }),
+  /** Per-attempt UUID so retries after failure launch a new run while duplicate submits stay idempotent. */
+  requestId: z.uuid().optional(),
 });
 
 export type AddRepoInput = z.infer<typeof addRepoInputSchema>;
