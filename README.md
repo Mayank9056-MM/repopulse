@@ -12,6 +12,8 @@ RepoPulse turns raw public GitHub commit history into clear, auditable repositor
 
 [Live Demo](https://repopulse.mayank-mm.me/) · [GitHub Repository](https://github.com/Mayank9056-MM/repopulse) · [Pipeline Docs](./databricks/sql/README.md) · [License](./LICENSE)
 
+*Submitted for the Open Source Challenge – STACK TRACE Zone, .NET Conf Amravati 2027*
+
 <br>
 
 ![Next.js 16.5.3](https://img.shields.io/badge/Next.js-16.5.3-000000?style=flat-square&logo=next.js&logoColor=white)
@@ -312,6 +314,60 @@ The Databricks workspace requires a one-time manual setup (also summarized in [`
 
 ---
 
+## Technology Implementation Evidence
+
+This section documents how **IBM Bob** and **Databricks** were used to build and power RepoPulse.
+
+### IBM Bob – AI-Assisted Development
+
+IBM Bob IDE and its AI agent were used during development for:
+
+- Understanding the project architecture and data flow across Next.js and Databricks.
+- Code generation and implementation assistance.
+- Debugging and technical problem-solving.
+- Reviewing implementation details and development progress.
+
+Architectural decisions, code review, and validation of the final implementation were carried out by Mayank Mahajan.
+
+#### Architecture & Data-Flow Walkthrough (`Dec 20`)
+Prompting IBM Bob in read-only mode to study the repository and trace data flow between GitHub, Databricks, and Next.js.
+
+![IBM Bob IDE explaining the RepoPulse architecture and data flow](./docs/evidence/ibm-bob/bob-project-overview.jpeg)
+
+#### Mid-Development Progress Review (`Dec 25`, `feat/repo-sync-foundation`)
+Historical snapshot captured mid-build while planning next steps after the backend/pipeline foundation was committed and before the dashboard UI and read path were completed in later pull requests.
+
+![IBM Bob AI agent reviewing RepoPulse progress on feat/repo-sync-foundation before the UI and read path were built](./docs/evidence/ibm-bob/bob-ai-agent-development.jpeg)
+
+### Databricks – Data Engineering and Analytics
+
+RepoPulse integrates directly with Databricks for ingestion, transformation, storage, and dashboard queries:
+
+- **Databricks Jobs API (`2.2`)** to trigger the three-task pipeline and poll run/task status.
+- **Databricks SQL Statement Execution API (`2.0`)** to query Gold tables via parameterized SQL.
+- **PySpark notebooks** ([`01_bronze_ingestion.py`](./databricks/sql/01_bronze_ingestion.py), [`02_silver_transformation.py`](./databricks/sql/02_silver_transformation.py), [`03_gold_analytics.py`](./databricks/sql/03_gold_analytics.py)).
+- **Bronze → Silver → Gold medallion pipeline** for raw ingestion, deduplication/normalization, and daily aggregation + Health Score `v1`.
+- **Unity Catalog Delta tables** (7 tables defined in [`create_tables.sql`](./databricks/sql/create_tables.sql)).
+
+#### Unity Catalog Schema & Tables
+Demonstrates the actual `workspace.repopulse` schema in Databricks Unity Catalog containing all seven tables defined in `create_tables.sql` (`bronze_commits`, `bronze_ingestion_runs`, `bronze_repo`, `silver_commits`, `silver_repo`, `gold_daily_activity`, `gold_repo_summary`). On its own, this confirms schema and table provisioning rather than a full job execution.
+
+![Databricks Unity Catalog showing workspace.repopulse with 7 Bronze, Silver, and Gold tables](./docs/evidence/databricks/databricks-catalog.webp)
+
+#### Silver Transformation PySpark Notebook
+Shows the `RepoPulse` workspace folder (`01_bronze_ingestion`, `02_silver_transformation`, `03_gold_analytics`) and the `02_silver_transformation` PySpark notebook defining `CATALOG`, `SCHEMA`, `REPO_PATTERN`, and explicit table specs. The checkmark reflects execution of that single setup cell (`<1s`), not an end-to-end pipeline run.
+
+![Databricks workspace displaying the 02_silver_transformation PySpark notebook](./docs/evidence/databricks/databricks-silver-notebook.jpeg)
+
+### Evidence Summary
+
+| Technology | Usage | Evidence |
+|---|---|---|
+| IBM Bob | AI-assisted development | [`bob-project-overview.jpeg`](./docs/evidence/ibm-bob/bob-project-overview.jpeg), [`bob-ai-agent-development.jpeg`](./docs/evidence/ibm-bob/bob-ai-agent-development.jpeg) |
+| Databricks | Data engineering and analytics | [`databricks-catalog.webp`](./docs/evidence/databricks/databricks-catalog.webp), [`databricks-silver-notebook.jpeg`](./docs/evidence/databricks/databricks-silver-notebook.jpeg) |
+
+---
+
 ## Project Structure
 
 ```text
@@ -345,6 +401,9 @@ repopulse/
 │   ├── tests/test_pipeline_pure.py             # Stdlib Python unit & schema contract tests
 │   └── notebooks/                              # Empty placeholder directory
 ├── docs/
+│   ├── evidence/
+│   │   ├── databricks/                         # Databricks catalog & PySpark notebook screenshots
+│   │   └── ibm-bob/                            # IBM Bob IDE & AI agent screenshots
 │   └── screenshots/                            # Live app screenshots used in README
 ├── lib/
 │   ├── databricks/client.ts                    # Server-only SQL Statement & Jobs API 2.2 client
